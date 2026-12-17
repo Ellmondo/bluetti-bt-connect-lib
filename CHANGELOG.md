@@ -2,6 +2,55 @@
 
 Newest first. Each section is also published as the GitHub release for that version.
 
+## 2.0.16 (2026-12-17)
+
+### Register safety, enforced in code
+
+A security review found that the rules about which registers must never be
+read or written lived only in notes, and that the library would send some
+requests it should not. They are now checked on every request, whichever
+function sends it: polling, probe registers, `read_raw`, writes, schedule
+writes and the older `DeviceWriter`. A blocked request is never sent.
+
+- **Passwords are never read.** Register 7 (Bluetooth password), 2200-2203
+  (advanced settings password) and 12018-12999 (WiFi password and the IoT
+  network and Bluetooth settings) are blocked. `read_raw` raises
+  `UnsafeRequest` (a `ValueError`) for them. The WiFi name at 12002-12017 is
+  still read.
+- **`bluetti-readall` skips the password registers.** Its output file is
+  often shared to add support for a new model, and previously included the
+  WiFi password on every model it swept.
+- **Forbidden registers are never written:** power off (2013), factory reset
+  (2206), the advanced settings password, the schedule selectors, grid
+  protection and grid code parameters, and a few protected system registers.
+  The list is in `bluetti_bt_connect_lib/safety.py`.
+- **Register 2241 (EMS / AI control)** is only ever written as 0 or 8, and
+  `DeviceReader.write` now reads it fresh, on the same connection and inside
+  the same lock, right before writing. It refuses if the cloud is in charge
+  (3, 5 or 7), if the value is not a known mode, or if it cannot be read.
+  `DeviceWriter` no longer writes 2241 at all.
+- **Every write is validated, not only numbers.** A select only accepts one
+  of its options (an enum member or its name); a number such as 99 for
+  Working Mode used to be sent as is. A switch only accepts `True` or
+  `False`. `DeviceWriter` validates the same way.
+- **Raw reads are logged at debug, not info**, so register values do not end
+  up in log files by default.
+- **No real serial numbers in the tests.** The node list test now uses
+  made-up serials.
+- **The standalone diagnostic scripts were removed from the repository**
+  (`probe_*.py`, `scan_addr.py`, `verify_grouping.py`). They wrote any
+  register with none of these checks. They were never part of the PyPI
+  package.
+
+New exports: `UnsafeRequest`, `blocked_read_reason`, `blocked_write_reason`.
+
+### Release workflow hardening
+
+Every GitHub Action is pinned to a full commit SHA, checkouts no longer keep
+the GitHub token, the version check takes the tag name through the
+environment instead of pasting it into the script, and Dependabot proposes
+action updates after a 7-day cooldown.
+
 ## 2.0.15 (2026-11-17)
 
 ### Connection reliability

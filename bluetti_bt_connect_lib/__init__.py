@@ -1,6 +1,6 @@
 """Bluetti BT Lib exports."""
 
-__version__ = "2.0.15"
+__version__ = "2.0.16"
 """Single source of truth for the package version.
 
 setup.py reads this when LIB_VERSION is not set, so an install straight from
@@ -25,3 +25,4 @@ from .bluetooth import (
 from .enums import *
 from .fields import DeviceField, FieldName, FieldUnit, Node, get_unit, parse_node_list
 from .utils.device_builder import build_device
+from .safety import UnsafeRequest, blocked_read_reason, blocked_write_reason

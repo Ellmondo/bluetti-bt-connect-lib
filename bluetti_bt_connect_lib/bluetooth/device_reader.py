@@ -16,7 +16,13 @@ from ..registers import (
     WriteableRegisters,
 )
 from ..exceptions import ModbusError, ParseError
-from ..fields import FieldName, Node, WriteableUIntField, parse_node_list
+from ..fields import (
+    FieldName,
+    Node,
+    SocLimitField,
+    WriteableUIntField,
+    parse_node_list,
+)
 from ..schedule import (
     SCHEDULE_ADDRESS,
     ScheduleError,
@@ -24,6 +30,14 @@ from ..schedule import (
     encode_schedule,
 )
 from ..utils.privacy import mac_loggable
+from ..safety import (
+    EMS_CLOUD_MODES,
+    EMS_CONTROL_ADDRESS,
+    UnsafeRequest,
+    check_request,
+    touches_ems_control,
+)
+from ..enums import EmsControlMode
 from .device_connection import DeviceConnection
 from .write_result import WriteResult, WriteOutcome
 from .raw_read import MAX_RAW_READ_COUNT, RawReadOutcome, RawReadResult
@@ -241,18 +255,16 @@ class DeviceReader:
             if f.name == field and f.is_writeable()
         ]
 
-        if (
-            writeable
-            and isinstance(writeable[0], WriteableUIntField)
-            and not writeable[0].allowed_write_type(value)
-        ):
-            # Never send a number the field does not allow. Home Assistant
-            # bounds its sliders too, but a service call or script can
-            # still pass anything.
-            self.logger.error("Value out of range for %s: %s", field, value)
-            return WriteResult(
-                WriteOutcome.FAILED, field, value, detail="value out of range"
-            )
+        if writeable and not writeable[0].allowed_write_type(value):
+            # Never send a value the field does not allow: a number outside
+            # its range, an option that is not one of its choices, or a
+            # switch state that is not True/False. Home Assistant bounds its
+            # entities too, but a script or another caller of this library
+            # can still pass anything.
+            numeric = isinstance(writeable[0], (WriteableUIntField, SocLimitField))
+            detail = "value out of range" if numeric else "value not allowed"
+            self.logger.error("%s for %s: %r", detail.capitalize(), field, value)
+            return WriteResult(WriteOutcome.FAILED, field, value, detail=detail)
 
         command = self.bluetti_device.build_write_command(field, value)
 
@@ -261,6 +273,12 @@ class DeviceReader:
             return WriteResult(
                 WriteOutcome.FAILED, field, value, detail="field is not writeable"
             )
+
+        try:
+            check_request(command)
+        except UnsafeRequest as err:
+            self.logger.error("Write of %s refused: %s", field, err)
+            return WriteResult(WriteOutcome.FAILED, field, value, detail=str(err))
 
         return await self._send_write(field, value, command)
 
@@ -292,6 +310,13 @@ class DeviceReader:
         command = WriteableRegisters(
             SCHEDULE_ADDRESS, words, self.bluetti_device.write_slave_addr
         )
+
+        try:
+            check_request(command)
+        except UnsafeRequest as err:
+            self.logger.error("Schedule write refused: %s", err)
+            return WriteResult(WriteOutcome.FAILED, name, periods, detail=str(err))
+
         return await self._send_write(name, periods, command)
 
     async def _send_write(
@@ -308,6 +333,16 @@ class DeviceReader:
                         return WriteResult(
                             WriteOutcome.FAILED, field, value, detail="not connected"
                         )
+
+                    if touches_ems_control(command):
+                        refusal = await self._ems_write_refusal()
+                        if refusal is not None:
+                            self.logger.warning(
+                                "Not writing %s: %s", field, refusal
+                            )
+                            return WriteResult(
+                                WriteOutcome.FAILED, field, value, detail=refusal
+                            )
 
                     self.logger.debug("Writing %s = %s", field, value)
 
@@ -340,6 +375,43 @@ class DeviceReader:
                 )
             finally:
                 await self._close(drop=failed)
+
+    async def _ems_write_refusal(self) -> str | None:
+        """Read 2241 now and say why it must not be written, if so.
+
+        2241 also carries the cloud modes (VPP, dynamic pricing). Writing it
+        while one of those is active would silently end that mode, so it is
+        read fresh on the same connection, inside the same lock, right
+        before the write - not taken from the last poll, which may be stale.
+        A value that cannot be read or is not a known mode also refuses.
+        """
+        slave = next(
+            (
+                f.slave
+                for f in self.bluetti_device.fields
+                if f.address == EMS_CONTROL_ADDRESS and not f.is_writeable()
+            ),
+            1,
+        )
+        register = ReadableRegisters(EMS_CONTROL_ADDRESS, 1, slave)
+        response = await self._async_send_command(register)
+
+        if not response:
+            return "could not read the current EMS control mode (2241)"
+
+        value = int.from_bytes(register.parse_response(response), "big")
+        mode = value & 0x0F
+
+        if mode in EMS_CLOUD_MODES:
+            return (
+                f"the battery is under cloud control (2241 reads {value}); "
+                "change it in the BLUETTI app"
+            )
+
+        if mode not in {m.value for m in EmsControlMode}:
+            return f"2241 reads an unknown EMS control mode ({value})"
+
+        return None
 
     def _interpret_write(
         self, field: str, value: Any, command: DeviceRegister, response: bytes
@@ -638,6 +710,7 @@ class DeviceReader:
             raise ValueError(f"slave must be 0-247, got {slave}")
 
         register = ReadableRegisters(address, count, slave)
+        check_request(register)  # UnsafeRequest (a ValueError) if blocked
 
         def result(outcome, **kwargs):
             return RawReadResult(address, count, outcome, slave=slave, **kwargs)
@@ -671,7 +744,9 @@ class DeviceReader:
                     for i in range(0, len(body) - 1, 2)
                 ]
 
-                self.logger.info(
+                # Debug only: the values can be anything the device holds,
+                # and the log at INFO ends up in files and backups.
+                self.logger.debug(
                     "Raw read %d+%d at slave %d: %s", address, count, slave, words
                 )
 
@@ -753,6 +828,10 @@ class DeviceReader:
 
     async def _async_send_command(self, registers: DeviceRegister) -> bytes:
         """Send command and return response"""
+        # Last line of defence: nothing blocked is ever sent, whichever
+        # path built the request.
+        check_request(registers)
+
         self.current_registers = registers
         self.notify_response = bytearray()
         self.notify_future = self.create_future()

@@ -237,37 +237,24 @@ Example:
 bluetti-write -m 00:00:00:00:00:00 -t EB3A --on on ctrl_ac
 ```
 
-## Standalone BLE diagnostics (repo scripts)
+## Register safety
 
-These live at the repo root and are self-contained (raw Modbus over the GATT
-write characteristic - no library import needed). They were written while
-diagnosing the slave-0 write behaviour and are kept for future debugging. Run
-them from a venv that has `bleak`, `bleak-retry-connector` and `crcmod`
-installed, with the device free (turn off any "Hold Bluetooth connection" switch
-in Home Assistant first so the station is not already connected).
+The library never reads the registers that hold passwords (the Bluetooth
+password at 7, the advanced settings password at 2200-2203, and the WiFi
+password and network settings from 12018 to 12999), and never writes the
+registers listed in `bluetti_bt_connect_lib/safety.py` (power off, factory
+reset, grid protection and similar). Register 2241 is only written as 0 or 8,
+and only after reading it fresh to check that the cloud is not in charge. The
+checks run on every request, whichever function sends it.
 
-- `scan_addr.py` - list nearby BLE devices and their addresses (on macOS the
-  address is a CoreBluetooth UUID).
-- `probe_grid.py` - dump the grid import/export registers at both slaves, sweep
-  nearby, and optionally test that an import write persists (`--test-import N`).
-- `probe_slave.py` - A/B a write at slave 0 vs slave 1 with read-back (this is
-  the one that pinned down the fix).
-- `probe_writepath.py` - test write strategies (EMS on/off, slave, commit pulse).
-- `probe_commit.py` - write a value, then watch it for ~45s to catch a slow
-  revert and test commit pulses.
-
-```bash
-python probe_grid.py --mac <address>
-python probe_slave.py --mac <address> --reg 2215 --value 1500
-```
-
-Get `<address>` from `scan_addr.py` or `bluetti-scan`.
+The standalone diagnostic scripts that used to live at the repo root were
+removed in 2.0.16: they wrote any register with none of these checks.
 
 ## Adding fields
 
 To add new fields, you can use the `bluetti-detect` command to first find out which version of iot protocol is used and if it uses encryption.
 
-After you got this information, you can use the `bluetti-readall` command to read every registry and save the data to a json file. You should also note all values you see in the app to later compare the data.
+After you got this information, you can use the `bluetti-readall` command to read every registry and save the data to a json file. It skips the password registers, so the file is safe to share. You should also note all values you see in the app to later compare the data.
 
 Here's how to use the `bluetti-readall` command:
 

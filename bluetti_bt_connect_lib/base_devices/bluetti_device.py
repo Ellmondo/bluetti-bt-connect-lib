@@ -319,8 +319,13 @@ class BluettiDevice:
         if isinstance(field, ValueSwitchField):
             value = field.on_value if value else field.off_value
         elif isinstance(field, SelectField):
-            if not isinstance(value, int):
+            # Only the field's own options: an enum member or its name.
+            if isinstance(value, field.e):
+                value = value.value
+            elif isinstance(value, str) and value in field.e.__members__:
                 value = field.e[value].value
+            else:
+                return None
         elif isinstance(field, SwitchField):
             value = 1 if value else 0
 

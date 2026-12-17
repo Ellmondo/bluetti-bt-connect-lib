@@ -11,7 +11,8 @@ from bluetti_bt_connect_lib.fields import NodeCountField, UIntField, get_unit
 
 from raw_read_test import ScriptedClientMock
 
-# 21002-21033 as read from a real EP2000 + EBOX + HV800 on 2026-10-04.
+# 21002-21033 laid out as a real EP2000 + EBOX + HV800 reports them
+# (2026-10-04), with made-up serial numbers.
 REAL_NODE_WORDS = [
     256, 0, 1, 7781, 19291, 589, 0, 3004,
     257, 0, 0, 21706, 4032, 589, 0, 1004,
@@ -30,7 +31,6 @@ class TestNodeList(unittest.TestCase):
 
         self.assertEqual([n.slave for n in nodes], [0, 1, 41])
         self.assertEqual([n.model for n in nodes], [3004, 1004, 4001])
-        # The EBOX and EP2000 serials were known before this was decoded.
         self.assertEqual(nodes[0].serial, 2531000000101)
         self.assertEqual(nodes[1].serial, 2530000000202)
         self.assertEqual(nodes[2].serial, 2537000000303)

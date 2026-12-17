@@ -16,4 +16,11 @@ class SelectField(EnumField):
         return True
 
     def allowed_write_type(self, value: Any) -> bool:
-        return isinstance(value, self.e)
+        """One of the field's options: an enum member or its name.
+
+        A bare number is not accepted, so a value outside the enum can never
+        be written to the register.
+        """
+        if isinstance(value, self.e):
+            return True
+        return isinstance(value, str) and value in self.e.__members__

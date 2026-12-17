@@ -7,6 +7,7 @@ from bleak.exc import BleakError
 from ..const import WRITE_UUID
 from ..base_devices import BluettiDevice
 from ..utils.privacy import mac_loggable
+from ..safety import UnsafeRequest, check_request, touches_ems_control
 
 
 class DeviceWriterConfig:
@@ -37,10 +38,29 @@ class DeviceWriter:
             self.logger.error("Field not supported")
             return
 
+        writeable = [
+            f for f in self.bluetti_device.fields if f.name == field and f.is_writeable()
+        ]
+        if writeable and not writeable[0].allowed_write_type(value):
+            self.logger.error("Value not allowed for %s: %r", field, value)
+            return
+
         command = self.bluetti_device.build_write_command(field, value)
 
         if command is None:
             self.logger.error("Field is not writeable")
+            return
+
+        try:
+            check_request(command)
+        except UnsafeRequest as err:
+            self.logger.error("Write refused: %s", err)
+            return
+
+        if touches_ems_control(command):
+            # This writer cannot read the register first to make sure the
+            # cloud is not in charge. DeviceReader.write can, so use that.
+            self.logger.error("Register 2241 can only be written with DeviceReader")
             return
 
         self.logger.debug("Writing to device register")

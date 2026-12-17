@@ -5,6 +5,7 @@ import logging
 
 from ..bluetooth.device_reader import DeviceReader, DeviceReaderConfig
 from ..base_devices import BaseDeviceV1, BaseDeviceV2
+from ..safety import allowed_parts
 from .types import ReadallData
 
 
@@ -26,10 +27,15 @@ async def async_read_device(address: str, iot_version: int, encryption: bool):
 
     print("Reader created")
 
-    data = await reader.read(
-        only_registers=device.get_full_registers_range(),
-        raw=True,
-    )
+    # Passwords (Bluetooth, settings, WiFi) are skipped: this file is often
+    # shared to add support for a new model, and must never contain them.
+    registers = [
+        part
+        for register in device.get_full_registers_range()
+        for part in allowed_parts(register)
+    ]
+
+    data = await reader.read(only_registers=registers, raw=True)
 
     if data is None:
         print("Error")
