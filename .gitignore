@@ -2,3 +2,20 @@
 .bt-token
 *.bin
 __pycache__/
+
+# build output
+build/
+dist/
+*.egg-info/
+.venv/
+
+# private research and local tools - never published
+/private/
+probe_*.py
+*.p12
+*.pfx
+*.pem
+*.key
+*.crt
+.env
+.env.*

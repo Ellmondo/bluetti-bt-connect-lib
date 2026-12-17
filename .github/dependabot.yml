@@ -1,0 +1,11 @@
+# Proposes updates to the pinned GitHub Actions. The cooldown waits a week
+# after a new release before proposing it, so a compromised release is
+# usually caught and pulled before it reaches this repository.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
